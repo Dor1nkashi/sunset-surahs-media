@@ -1,6 +1,9 @@
 # Sunset Surahs auto-poster: runs in GitHub's cloud, so the laptop can be off.
 # Each Sydney posting window has multiple chances to run.
 # Posting attempts are checkpointed to the repository before upload.
+# PAUSE (12 Dec 2026, Umar): the "Pause gate" step skips every posting step until 2026-12-13 02:45 Sydney.
+# It resumes by itself after that time. UNDO EARLY: delete the "Pause gate" step and the
+# "if: steps.gate.outputs.go == 'yes'" lines (or set PAUSE_UNTIL to a past date).
 name: Sunset Surahs poster
 on:
   schedule:
@@ -21,24 +24,35 @@ jobs:
     env:
       TZ: Australia/Sydney
     steps:
+      - name: Pause gate
+        id: gate
+        env:
+          PAUSE_UNTIL: "2026-12-13 02:45"
+        run: |
+          now=$(date +%s); until=$(TZ=Australia/Sydney date -d "$PAUSE_UNTIL" +%s)
+          if [ "$now" -lt "$until" ]; then echo "PAUSED until $PAUSE_UNTIL Sydney"; echo "go=no" >> "$GITHUB_OUTPUT"; else echo "go=yes" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/checkout@v4
+        if: steps.gate.outputs.go == 'yes'
         with:
           sparse-checkout: poster
           filter: blob:none
       - name: Load tokens (from the repo secret POSTER_SECRETS)
+        if: steps.gate.outputs.go == 'yes'
         env:
           POSTER_SECRETS: ${{ secrets.POSTER_SECRETS }}
         run: |
           if [ -z "$POSTER_SECRETS" ]; then echo "::error::POSTER_SECRETS is missing"; exit 1; fi
           umask 077; printf '%s' "$POSTER_SECRETS" > poster/secrets.json
       - name: Configure posting record commits
+        if: steps.gate.outputs.go == 'yes'
         run: |
           git config user.name "sunset-poster-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
       - name: Post what is due
+        if: steps.gate.outputs.go == 'yes'
         env:
           POSTER_CHECKPOINT: ${{ github.workspace }}/poster/checkpoint.sh
         run: python3 poster/poster.py run
       - name: Clean up tokens
-        if: always()
+        if: always() && steps.gate.outputs.go == 'yes'
         run: rm -f poster/secrets.json
